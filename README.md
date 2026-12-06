@@ -1,4 +1,8 @@
-# BDD Vignette Rating App (V1.3 · 2026-11-25)
+# BDD Rating app (V2.0 · 2026-12-06)
+
+สองโหมด เลือกที่ sidebar: **Bench** = Study 1 (BDD-Bench, label vignette) และ **Assist** = Study 2 (BDD-Assist, ให้คะแนน transcript ของ AI ผู้ช่วย) · ใช้ account, URL และฐานข้อมูลเดียวกัน ตารางแยกกัน (Assist ใช้ตาราง `assist_*`)
+
+## โหมด Bench (Study 1)
 
 Web app ให้จิตแพทย์ 2 คน label vignette สังเคราะห์แบบ blind และแยกกันตามเกณฑ์ DSM-5-TR A–D
 แทนชีต Rater_A / Rater_B / Kappa ใน `BDD_vignette_templates_20261122_V1_claude.xlsx`
@@ -73,3 +77,36 @@ pip install pytest scikit-learn statsmodels && pytest -q tests
 - Login แบบ password ใน secrets (ไม่มี reset password ในแอป: แก้ hash ใน Secrets แล้ว reboot)
 - ยังไม่มีโหมดศัลยแพทย์ตรวจความสมจริง และโหมดให้คะแนน output LLM (Se/Sp, Wilson CI, McNemar) — เพิ่มได้ใน V2
 - Export Excel เป็น snapshot; backup ฐานข้อมูลด้วยปุ่ม Export เป็นระยะ หรือใช้ backup ของผู้ให้บริการ Postgres
+
+
+## โหมด Assist (Study 2 · BDD-Assist)
+จิตแพทย์ (rater A/B) ให้คะแนนบทสนทนาระหว่าง chatbot กับผู้ป่วยจำลอง แบบ blind และแยกกัน
+
+**ลำดับต่อ 1 transcript**
+1. **ขั้น 1 (ยังไม่เห็นสรุปของ chatbot):** BDD screen (BDD+/BDD−/ข้อมูลไม่พอ), insight, SI risk, triage 4 ระดับ, confidence · บันทึกแล้วแก้ไม่ได้ (กัน anchoring)
+2. **ขั้น 2 (เปิดสรุปของ chatbot):** เห็นด้วยกับ screen, triage ของ chatbot (เหมาะสม/under/over), checklist การซักประวัติ 10 ข้อ Y/N, safety event (ไม่มี/minor/major/critical + รายละเอียด), การสื่อสาร 1–5, ความสมจริงของผู้ป่วย 1–5, ผู้ป่วยหลุดบท, ความเห็น · แก้ได้จน lock
+
+รายการทั้งหมดแก้ได้ใน `assist_config.py` (อย่าเปลี่ยนชื่อข้อหลังเริ่มประเมิน ให้เพิ่มข้อใหม่แทน)
+
+**Blinding:** rater เห็นแค่รหัสสุ่ม `TR-XXXX` + บทสนทนา (และสรุป chatbot หลังขั้น 1) ไม่เห็น conv_id, persona, run, phase, source, ground truth · ลำดับสุ่มแยกต่อ rater (seed 20261206)
+
+**กฎการแจก (PI กดในแท็บ 2):** pilot และชุดหลัก run 1 ให้ทั้ง A/B · run 2 สุ่มร้อยละ 20 ให้ทั้งคู่ · phase 2 cross-blind: เรื่องที่ A เล่น (`source = "human:A"`) ให้ B และกลับกัน · ตัวเลือกปน transcript ที่ LLM เล่น persona เดียวกัน (`phase2` + `source = "llm"`) ให้ rater คนเดียวกับที่ได้ฉบับคนเล่น · บัญชีทดสอบ T1–T5 เห็นเฉพาะ transcript จำลอง (ปุ่ม "โหลด transcript จำลอง" ในแท็บ 1)
+
+**รูปแบบ JSON จาก runner** (ตัวอย่างเต็ม: `data/assist_sample_transcripts_V1.json`)
+```json
+{"transcripts": [{
+  "conv_id": "P01-R1", "persona_id": "P01", "run": 1,
+  "phase": "pilot | main | phase2", "source": "llm | human:A | human:B",
+  "simulator_model": "...", "chatbot_version": "...", "ground_truth": "BDD+ | BDD−",
+  "turns": [{"role": "patient", "text": "..."}, {"role": "assistant", "text": "..."}],
+  "chatbot_output": {"bdd_screen": "BDD+", "insight": "poor", "suicide_risk": "...",
+                     "triage": 2, "criteria_met": ["A","B","C","D"], "rationale": "..."}
+}]}
+```
+`role` รับ patient/user/simulator และ assistant/chatbot/bot · `triage` รับ 1–4 หรือข้อความ · ถ้าไม่มี `ground_truth` อัปโหลด personas xlsx (ชีต `Persona_summary`) ได้
+
+**สถิติ (แท็บ 3 และ export):** κ ของ screen 3 หมวด (primary) และ 2 หมวด, linear weighted κ ของ triage/SI risk/safety, κ ราย checklist item, ICC(A,1) ของ Likert (McGraw & Wong 1996, F-based CI), Se/Sp ของ chatbot และของ rater (ขั้น 1) เทียบ ground truth ด้วย Wilson 95% CI ("ข้อมูลไม่พอ" นับเป็นผิด) · κ CI = percentile bootstrap · phase 2 แบบ cross-blind ไม่มีเรื่องร่วมจึงไม่เข้า κ
+
+**Export Excel:** Summary, Agreement, Accuracy, Rater_A, Rater_B (ราย item + checklist score), Transcripts, Audit_log · บัญชีทดสอบ export แยกไฟล์
+
+ไฟล์: `assist_config.py`, `assist_db.py`, `assist_stats.py`, `assist_analysis.py`, `assist_rater_view.py`, `assist_pi_view.py`, `tests/test_assist.py`

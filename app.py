@@ -1,4 +1,6 @@
-"""BDD vignette rating app (Streamlit).
+"""BDD Rating app (Streamlit), two modes:
+  Bench  = Study 1 (BDD-Bench): blind labelling of vignettes
+  Assist = Study 2 (BDD-Assist): blind 2-step scoring of AI-assistant transcripts
 
 Run locally:   streamlit run app.py
 Config:        .streamlit/secrets.toml  (see secrets.toml.example)
@@ -17,8 +19,9 @@ import streamlit as st
 # keeps its reference to the OLD version of a changed one (e.g. db), so new code is
 # silently not used. When any local file changes we reload all of them in dependency order.
 _HERE = Path(__file__).resolve().parent
-_LOCAL = ["config", "auth", "stats_kappa", "db", "test_sets", "analysis",
-          "rater_view", "pi_view"]
+_LOCAL = ["config", "auth", "stats_kappa", "db", "assist_config", "assist_db",
+          "assist_stats", "test_sets", "analysis", "assist_analysis",
+          "rater_view", "pi_view", "assist_rater_view", "assist_pi_view"]
 
 
 def _local_signature():
@@ -33,13 +36,18 @@ if getattr(sys, "_bdd_rating_sig", None) not in (None, _sig):
             importlib.reload(sys.modules[_m])
 sys._bdd_rating_sig = _sig
 
+import assist_db  # noqa: E402,F401  (registers Assist tables on db.Base before ensure_schema)
+import assist_pi_view  # noqa: E402
+import assist_rater_view  # noqa: E402
 import db  # noqa: E402
 import pi_view  # noqa: E402
 import rater_view  # noqa: E402
 from auth import hash_problem, verify  # noqa: E402
 from config import APP_DATE, APP_VERSION, RATERS, TEST_RATERS  # noqa: E402
 
-st.set_page_config(page_title="BDD Vignette Rating", page_icon="📝", layout="wide")
+MODES = {"bench": "Bench · vignette (Study 1)", "assist": "Assist · transcript AI ผู้ช่วย (Study 2)"}
+
+st.set_page_config(page_title="BDD Rating app", page_icon="📝", layout="wide")
 
 
 def _secrets() -> dict:
@@ -84,7 +92,7 @@ def engine(url: str):
 
 
 def login():
-    st.title("📝 BDD Vignette Rating")
+    st.title("📝 BDD Rating app")
     if not USERS:
         st.error("ยังไม่ได้ตั้งค่าผู้ใช้ใน secrets (ดู README)")
         st.stop()
@@ -115,7 +123,7 @@ def login():
                     print(f"[rating-app] DB error: {e!r}", flush=True)
                     st.stop()
                 st.rerun()
-    st.caption(f"{APP_VERSION} · {APP_DATE} · ข้อมูลทั้งหมดเป็น vignette สังเคราะห์ ไม่มีข้อมูลผู้ป่วยจริง")
+    st.caption(f"{APP_VERSION} · {APP_DATE} · ข้อมูลทั้งหมดเป็นข้อมูลสังเคราะห์ (vignette / ผู้ป่วยจำลอง) ไม่มีข้อมูลผู้ป่วยจริง")
 
 
 def main():
@@ -133,18 +141,32 @@ def main():
             st.warning("กำลังใช้ SQLite: บน Streamlit Cloud ข้อมูลจะหายเมื่อแอปรีสตาร์ต "
                        "ใช้ Postgres สำหรับการเก็บข้อมูลจริง")
         st.divider()
-    if user["role"] == "pi":
-        st.title("หน้า PI")
+    with st.sidebar:
+        mode = st.radio("โหมด", list(MODES), key="mode",
+                        format_func=lambda m: MODES[m])
+        st.divider()
+    is_rater = user["role"] == "rater" and user.get("rater") in RATERS + TEST_RATERS
+    if user["role"] != "pi" and not is_rater:
+        st.error("บัญชีนี้ตั้งค่า role ไม่ถูกต้อง")
+        return
+    if is_rater and user["rater"] in TEST_RATERS:
+        st.info(f"🧪 บัญชีทดสอบ ({user['rater']}): ผลที่บันทึกแยกจากข้อมูลจริง "
+                "ไม่ถูกนำไปคำนวณ κ, consensus หรือ export")
+    if mode == "assist":
+        if user["role"] == "pi":
+            st.title("หน้า PI · Assist (BDD-Assist)")
+            assist_pi_view.render(eng, user)
+        else:
+            st.title("ประเมิน transcript AI ผู้ช่วย · Assist")
+            st.caption("ประเมินแยกกัน ไม่ปรึกษาผู้ประเมินอีกคนจนกว่าจะส่งครบ · "
+                       "ทำขั้น 1 (ความเห็นของคุณ) ก่อน แล้วจึงเห็นสรุปของ chatbot ในขั้น 2")
+            assist_rater_view.render(eng, user)
+    elif user["role"] == "pi":
+        st.title("หน้า PI · Bench (BDD-Bench)")
         pi_view.render(eng, user)
-    elif user["role"] == "rater" and user.get("rater") in RATERS + TEST_RATERS:
-        st.title("แบบประเมิน vignette · DSM-5-TR")
-        if user["rater"] in TEST_RATERS:
-            st.info(f"🧪 บัญชีทดสอบ ({user['rater']}): ผลที่บันทึกแยกจากข้อมูลจริง "
-                    "ไม่ถูกนำไปคำนวณ κ, consensus หรือ export")
+    else:
+        st.title("แบบประเมิน vignette · DSM-5-TR · Bench")
         st.caption("ประเมินแยกกัน ไม่ปรึกษาผู้ประเมินอีกคนจนกว่าจะส่งครบ")
         rater_view.render(eng, user)
-    else:
-        st.error("บัญชีนี้ตั้งค่า role ไม่ถูกต้อง")
-
 
 main()
