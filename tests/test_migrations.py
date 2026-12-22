@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 
 import pandas as pd
+from sqlalchemy.orm import Session
 from streamlit.testing.v1 import AppTest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -67,3 +68,27 @@ def test_v11_carry8_through_app(tmp_path, monkeypatch):
     assert not at.exception
     vals = [m.value for m in at.metric]
     assert "8 / 170" in vals and vals.count("8 / 170") >= 2
+
+
+def test_drop_extra_12(tmp_path, monkeypatch):
+    """Live case: all 20 had been copied by hand before the 8-item rule -> 20/170."""
+    monkeypatch.delenv("BDD_SKIP_MIGRATIONS", raising=False)
+    migrations._DONE.clear()
+    eng, _ = _live_like_db(tmp_path / "t.db")
+    db.copy_test_ratings(eng, "T1", "A", TWENTY, "pi")
+    db.copy_test_ratings(eng, "T2", "B", TWENTY, "pi")
+    db.save_rating(eng, "A", "V-022", dict(RATE, note="แก้เอง"), "A")      # edited copy: keep
+    db.save_rating(eng, "A", "V-030", RATE, "A")                          # own answer: keep
+    with Session(eng) as s:                                               # V11 step already ran
+        db.log(s, "system", migrations.MARK_V11_CARRY8, {})
+        s.commit()
+    migrations.run(eng)
+    a, b = db.get_ratings(eng, "A"), db.get_ratings(eng, "B")
+    assert sorted(b) == sorted(CARRY_OVER_VIDS)                            # B: V-001 own + 7
+    assert b["V-001"].note == "own"
+    assert sorted(a) == sorted(CARRY_OVER_VIDS + ["V-022", "V-030"])
+    assert len(db.get_ratings(eng, "T1")) == 20
+    migrations._DONE.clear()
+    migrations.run(eng)
+    au = db.table(eng, db.Audit)
+    assert (au.action == migrations.MARK_DROP_EXTRA).sum() == 1
