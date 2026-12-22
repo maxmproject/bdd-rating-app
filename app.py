@@ -19,7 +19,7 @@ import streamlit as st
 # keeps its reference to the OLD version of a changed one (e.g. db), so new code is
 # silently not used. When any local file changes we reload all of them in dependency order.
 _HERE = Path(__file__).resolve().parent
-_LOCAL = ["config", "auth", "stats_kappa", "db", "assist_config", "assist_db",
+_LOCAL = ["config", "auth", "stats_kappa", "db", "migrations", "assist_config", "assist_db",
           "assist_stats", "test_sets", "analysis", "assist_analysis",
           "rater_view", "pi_view", "assist_rater_view", "assist_pi_view"]
 
@@ -37,6 +37,7 @@ if getattr(sys, "_bdd_rating_sig", None) not in (None, _sig):
 sys._bdd_rating_sig = _sig
 
 import assist_db  # noqa: E402,F401  (registers Assist tables on db.Base before ensure_schema)
+import migrations  # noqa: E402
 import assist_pi_view  # noqa: E402
 import assist_rater_view  # noqa: E402
 import db  # noqa: E402
@@ -88,7 +89,7 @@ def _cached_engine(url: str):
 
 def engine(url: str):
     # the cached engine outlives code reloads; make sure new tables exist after a redeploy
-    return db.ensure_schema(_cached_engine(url))
+    return migrations.run(db.ensure_schema(_cached_engine(url)))
 
 
 def login():

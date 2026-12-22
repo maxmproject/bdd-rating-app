@@ -1,0 +1,69 @@
+"""One-time start-up step: load V11 and reuse the 8 agreed test ratings (T1->A, T2->B)."""
+import json
+import sys
+from pathlib import Path
+
+import pandas as pd
+from streamlit.testing.v1 import AppTest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+import db  # noqa: E402
+import migrations  # noqa: E402
+from auth import make_hash  # noqa: E402
+from config import CARRY_OVER_VIDS  # noqa: E402
+
+TWENTY = CARRY_OVER_VIDS + ["V-022", "V-027", "V-028", "V-031", "V-061", "V-098",
+                            "V-105", "V-109", "V-120", "V-125", "V-152", "V-170"]
+RATE = dict(crit_a=True, crit_b=True, crit_c=True, crit_d=True, label="BDD",
+            insight="poor", confidence=4, note="c")
+
+
+def _live_like_db(path):
+    """DB as on the live app: old (V3-like) texts, T1/T2 rated the 20 test items."""
+    eng = db.get_engine(f"sqlite:///{path}")
+    rows = json.loads((ROOT / "data/vignettes_V11.json").read_text(encoding="utf-8"))["rows"]
+    old = pd.DataFrame(rows).assign(text=lambda d: "old " + d.text)
+    db.upsert_vignettes(eng, old, "pi")
+    for v in TWENTY:
+        db.save_rating(eng, "T1", v, RATE, "T1")
+        db.save_rating(eng, "T2", v, dict(RATE, label="Non-BDD"), "T2")
+    db.save_rating(eng, "B", "V-001", dict(RATE, note="own"), "B")
+    return eng, rows
+
+
+def test_v11_carry8_once(tmp_path, monkeypatch):
+    monkeypatch.delenv("BDD_SKIP_MIGRATIONS", raising=False)
+    eng, rows = _live_like_db(tmp_path / "t.db")
+    migrations.run(eng)
+    vig = db.table(eng, db.Vignette).set_index("vid")
+    assert len(vig) == 170
+    assert all(vig.loc[r["vid"], "text"] == r["text"] for r in rows)          # V11 texts
+    a, b = db.get_ratings(eng, "A"), db.get_ratings(eng, "B")
+    assert sorted(a) == sorted(CARRY_OVER_VIDS) == sorted(b)
+    assert b["V-001"].note == "own" and a["V-038"].label == "BDD"
+    assert len(db.get_ratings(eng, "T1")) == 20                              # test data kept
+    # idempotent: a new process (fresh _DONE) does not run it again
+    migrations._DONE.clear()
+    db.save_rating(eng, "A", "V-022", RATE, "A")
+    migrations.run(eng)
+    au = db.table(eng, db.Audit)
+    assert (au.action == migrations.MARK_V11_CARRY8).sum() == 1
+    assert len(db.get_ratings(eng, "A")) == 9
+
+
+def test_v11_carry8_through_app(tmp_path, monkeypatch):
+    eng, _ = _live_like_db(tmp_path / "t.db")
+    monkeypatch.delenv("BDD_SKIP_MIGRATIONS", raising=False)
+    migrations._DONE.clear()
+    at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=60)
+    at.secrets["DATABASE_URL"] = f"sqlite:///{tmp_path/'t.db'}"
+    at.secrets["users"] = {"pi": {"name": "PI", "role": "pi", "password_hash": make_hash("x")}}
+    at.run()
+    at.text_input[0].input("pi")
+    at.text_input[1].input("x")
+    at.button[0].click()
+    at = at.run()
+    assert not at.exception
+    vals = [m.value for m in at.metric]
+    assert "8 / 170" in vals and vals.count("8 / 170") >= 2
