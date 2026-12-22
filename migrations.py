@@ -18,6 +18,7 @@ from config import CARRY_OVER, CARRY_OVER_VIDS
 
 ROOT = Path(__file__).resolve().parent
 MARK_V11_CARRY8 = "migration:v11_carry8"
+MARK_DROP_EXTRA = "migration:drop_extra_test_copies"
 _DONE: set[int] = set()
 
 
@@ -46,11 +47,42 @@ def v11_carry8(eng) -> dict:
     return res
 
 
+def _same(a, b) -> bool:
+    """b is an unchanged copy of a (copy_test_ratings keeps every field incl. created_at)."""
+    keys = ("crit_a", "crit_b", "crit_c", "crit_d", "label", "insight", "confidence", "note",
+            "created_at")
+    def norm(x):
+        return x.replace(tzinfo=None) if hasattr(x, "tzinfo") and x is not None else x
+    return all(norm(getattr(a, k)) == norm(getattr(b, k)) for k in keys)
+
+
+def drop_extra_test_copies(eng) -> dict:
+    """Remove ratings of A/B that are unchanged copies of a test rating for vignettes NOT in
+    CARRY_OVER_VIDS (copied earlier by hand; those 12 texts were rewritten -> re-rate).
+    A rater's own answers (or a copy they since edited) are never touched. Old values go to
+    the audit log via reset_ratings."""
+    res = {}
+    for dst, src in CARRY_OVER.items():
+        s_r, d_r = db.get_ratings(eng, src), db.get_ratings(eng, dst)
+        extra = sorted(v for v, r in d_r.items()
+                       if v not in CARRY_OVER_VIDS and v in s_r and _same(s_r[v], r))
+        if extra:
+            db.reset_ratings(eng, extra, "system",
+                             "PI 2026-12-22: reuse only the 8 agreed test items", raters=[dst])
+        res[dst] = extra
+    with Session(eng) as s:
+        db.log(s, "system", MARK_DROP_EXTRA, res)
+        s.commit()
+    return res
+
+
 def run(eng):
     """Called on every app start; cheap after the first call per process."""
     if id(eng) in _DONE or os.environ.get("BDD_SKIP_MIGRATIONS"):
         return eng
     if not has_run(eng, MARK_V11_CARRY8):
         v11_carry8(eng)
+    if not has_run(eng, MARK_DROP_EXTRA):
+        drop_extra_test_copies(eng)
     _DONE.add(id(eng))
     return eng
