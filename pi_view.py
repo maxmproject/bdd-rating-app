@@ -8,7 +8,8 @@ import streamlit as st
 
 import analysis
 import db
-from config import BP_COLS, CATS2, CRITERIA, RATERS, TARGET_PER_CLASS, TEST_RATERS
+from config import (BP_COLS, CARRY_OVER, CARRY_OVER_VIDS, CATS2, CRITERIA, RATERS,
+                    TARGET_PER_CLASS, TEST_RATERS)
 
 
 def render(eng, user: dict):
@@ -65,7 +66,12 @@ def _import_tab(eng, user):
         st.warning(f"เรื่องที่แก้ข้อความหลังจากมีผู้ประเมินแล้ว: {', '.join(changed)}")
         st.caption("ผลเดิมยังอยู่ครบ จนกว่าจะกดปุ่มด้านล่าง · เลือกเฉพาะเรื่องที่ต้องการให้ประเมินใหม่ "
                    "(เช่น เอาเรื่องที่แก้แค่ถ้อยคำเล็กน้อยออกได้)")
-        pick = st.multiselect("เรื่องที่จะให้ประเมินใหม่", changed, default=changed,
+        keep = [v for v in changed if v in CARRY_OVER_VIDS]
+        if keep:
+            st.caption(f"ไม่ได้เลือกไว้ให้: {', '.join(keep)} (ผลที่นำมาจากบัญชีทดสอบ "
+                       "ข้อความแก้แค่ถ้อยคำ ใช้ผลเดิมได้)")
+        pick = st.multiselect("เรื่องที่จะให้ประเมินใหม่", changed,
+                              default=[v for v in changed if v not in CARRY_OVER_VIDS],
                               key="reset_pick")
         reason = st.text_input("เหตุผล (บันทึกใน audit log)", key="reset_reason")
         if st.button("ให้ประเมินเรื่องที่เลือกใหม่ (ลบผลเดิม เก็บสำเนาใน audit log)",
@@ -132,7 +138,27 @@ def _progress_tab(eng, user, d, m):
 def _carry_over(eng, user):
     """Test accounts used by the real raters themselves: reuse their test ratings."""
     with st.expander("นำผลของบัญชีทดสอบเข้าเป็นผลจริง (เมื่อผู้ประเมินคนเดียวกันเคยทำไว้)"):
-        st.caption("คัดลอกผลจากบัญชีทดสอบไปเป็นผลของ Rater A/B โดยไม่ทับผลที่ A/B มีอยู่แล้ว "
+        vig = db.table(eng, db.Vignette)
+        avail = set(vig.vid) if not vig.empty else set()
+        st.markdown(f"**ชุดที่กำหนดไว้ ({len(CARRY_OVER_VIDS)} เรื่อง):** {', '.join(CARRY_OVER_VIDS)} "
+                    f"· " + " · ".join(f"{s} → Rater {d}" for d, s in CARRY_OVER.items()))
+        if st.button(f"นำเข้า {len(CARRY_OVER_VIDS)} เรื่องที่กำหนด ให้ทั้ง Rater A และ B",
+                     type="primary", key="carry_fixed"):
+            msg = []
+            for dst, src in CARRY_OVER.items():
+                try:
+                    res = db.copy_test_ratings(eng, src, dst,
+                                               [v for v in CARRY_OVER_VIDS if v in avail],
+                                               user["username"])
+                    msg.append(f"Rater {dst}: นำเข้า {len(res['copied'])} · ข้าม {len(res['skipped'])}")
+                except PermissionError as e:
+                    msg.append(str(e))
+            st.session_state["carry_msg"] = " | ".join(msg)
+            st.rerun()
+        if st.session_state.get("carry_msg"):
+            st.success(st.session_state["carry_msg"])
+        st.divider()
+        st.caption("เลือกเองทีละเรื่อง (ถ้าต้องการ) · คัดลอกผลจากบัญชีทดสอบไปเป็นผลของ Rater A/B โดยไม่ทับผลที่ A/B มีอยู่แล้ว "
                    "และผลทดสอบเดิมยังอยู่ · ควรนำเข้า vignette ฉบับล่าสุดในแท็บ 1 ก่อน "
                    "ระบบจึงจะรู้ว่าเรื่องไหนข้อความเปลี่ยนหลังทำแบบทดสอบ")
         for i, (src_default, dst) in enumerate([("T1", "A"), ("T2", "B")]):
@@ -148,7 +174,7 @@ def _carry_over(eng, user):
                 ("ข้อความเปลี่ยนหลังทำ test" if r.text_changed else "พร้อมนำเข้า"), axis=1))
             c2.dataframe(show[["vid", "label", "สถานะ"]], hide_index=True, height=220)
             can = t[~t.dst_has].vid.tolist()
-            default = t[~t.dst_has & ~t.text_changed & t.active].vid.tolist()
+            default = [v for v in can if v in CARRY_OVER_VIDS]
             pick = c2.multiselect(f"เรื่องที่จะนำเข้าเป็นผลของ Rater {dst}", can, default=default,
                                   key=f"carry_pick_{dst}")
             if c2.button(f"นำผล {src} เข้าเป็นผล Rater {dst} ({len(pick)} เรื่อง)",

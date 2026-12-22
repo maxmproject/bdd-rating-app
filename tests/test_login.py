@@ -198,7 +198,40 @@ def test_pi_carry_over_ui(tmp_path):
         db.save_rating(eng, "T1", vid, rate, "T1")
     users = {"pi": {"name": "PI", "role": "pi", "password_hash": H}}
     at = _login(_app(tmp_path, users), "pi", "secret1")
+    at = at.multiselect(key="carry_pick_A").set_value(shared[:3]).run()
     btn = next(b for b in at.button if b.key == "carry_btn_A")
     at = btn.click().run()
     assert not at.exception
     assert len(db.get_ratings(eng, "A")) == 3
+
+
+def test_pi_carry_fixed_8(tmp_path):
+    import db
+    import pandas as pd
+    from config import CARRY_OVER_VIDS
+    ids = [f"V-{i:03d}" for i in range(1, 171)]
+    rows = [(v, "x", "หลัก", "BDD-positive" if i % 2 else "BDD-negative", "", "จมูก")
+            for i, v in enumerate(ids)]
+    eng = db.get_engine(f"sqlite:///{tmp_path/'t.db'}")
+    db.upsert_vignettes(eng, pd.DataFrame(rows, columns=["vid", "text", "set_role", "cls",
+                                                         "stratum_code", "area"]), "pi")
+    twenty = CARRY_OVER_VIDS + ["V-022", "V-027", "V-028", "V-031", "V-061", "V-098",
+                                "V-105", "V-109", "V-120", "V-125", "V-152", "V-170"]
+    rate = dict(crit_a=True, crit_b=True, crit_c=True, crit_d=True, label="BDD",
+                insight="poor", confidence=4, note="c")
+    for v in twenty:
+        db.save_rating(eng, "T1", v, rate, "T1")
+        db.save_rating(eng, "T2", v, dict(rate, label="Non-BDD"), "T2")
+    db.save_rating(eng, "B", "V-001", dict(rate, note="own"), "B")     # B's own answer stays
+    users = {"pi": {"name": "PI", "role": "pi", "password_hash": H}}
+    at = _login(_app(tmp_path, users), "pi", "secret1")
+    at = next(b for b in at.button if b.key == "carry_fixed").click().run()
+    assert not at.exception
+    a, b = db.get_ratings(eng, "A"), db.get_ratings(eng, "B")
+    assert sorted(a) == sorted(CARRY_OVER_VIDS) and sorted(b) == sorted(CARRY_OVER_VIDS)
+    assert b["V-001"].note == "own" and b["V-038"].label == "Non-BDD"
+    # later V11 import changing V-001 text: flagged, but not preselected for reset
+    rows[0] = ("V-001", "ข้อความใหม่", *rows[0][2:])
+    res = db.upsert_vignettes(eng, pd.DataFrame(rows, columns=["vid", "text", "set_role", "cls",
+                                                               "stratum_code", "area"]), "pi")
+    assert "V-001" in res["changed_rated"] and len(db.get_ratings(eng, "A")) == 8
