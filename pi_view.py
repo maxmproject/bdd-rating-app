@@ -63,9 +63,14 @@ def _import_tab(eng, user):
     changed = st.session_state.get("changed_rated")
     if changed:
         st.warning(f"เรื่องที่แก้ข้อความหลังจากมีผู้ประเมินแล้ว: {', '.join(changed)}")
+        st.caption("ผลเดิมยังอยู่ครบ จนกว่าจะกดปุ่มด้านล่าง · เลือกเฉพาะเรื่องที่ต้องการให้ประเมินใหม่ "
+                   "(เช่น เอาเรื่องที่แก้แค่ถ้อยคำเล็กน้อยออกได้)")
+        pick = st.multiselect("เรื่องที่จะให้ประเมินใหม่", changed, default=changed,
+                              key="reset_pick")
         reason = st.text_input("เหตุผล (บันทึกใน audit log)", key="reset_reason")
-        if st.button("ให้ประเมินเรื่องเหล่านี้ใหม่ (ลบผลเดิม เก็บสำเนาใน audit log)"):
-            n = db.reset_ratings(eng, changed, user["username"], reason)
+        if st.button("ให้ประเมินเรื่องที่เลือกใหม่ (ลบผลเดิม เก็บสำเนาใน audit log)",
+                     disabled=not pick):
+            n = db.reset_ratings(eng, pick, user["username"], reason)
             st.session_state.pop("changed_rated")
             st.success(f"ลบผลเดิม {n} รายการ ผู้ประเมินต้องประเมินเรื่องเหล่านี้ใหม่ "
                        "(ถ้า lock แล้ว ให้ปลด lock ในแท็บความคืบหน้า)")
@@ -121,6 +126,42 @@ def _progress_tab(eng, user, d, m):
             st.success(f"ลบผลทดสอบ {n} รายการ และปลด lock แล้ว (สำเนาอยู่ใน audit log)")
             st.rerun()
     _test_sets_editor(eng, user, m, sets)
+    _carry_over(eng, user)
+
+
+def _carry_over(eng, user):
+    """Test accounts used by the real raters themselves: reuse their test ratings."""
+    with st.expander("นำผลของบัญชีทดสอบเข้าเป็นผลจริง (เมื่อผู้ประเมินคนเดียวกันเคยทำไว้)"):
+        st.caption("คัดลอกผลจากบัญชีทดสอบไปเป็นผลของ Rater A/B โดยไม่ทับผลที่ A/B มีอยู่แล้ว "
+                   "และผลทดสอบเดิมยังอยู่ · ควรนำเข้า vignette ฉบับล่าสุดในแท็บ 1 ก่อน "
+                   "ระบบจึงจะรู้ว่าเรื่องไหนข้อความเปลี่ยนหลังทำแบบทดสอบ")
+        for i, (src_default, dst) in enumerate([("T1", "A"), ("T2", "B")]):
+            c1, c2 = st.columns([1, 3])
+            src = c1.selectbox(f"ผลของบัญชีทดสอบ → Rater {dst}", TEST_RATERS,
+                               index=TEST_RATERS.index(src_default), key=f"carry_src_{dst}")
+            t = db.carry_over_status(eng, src, dst)
+            if t.empty:
+                c2.info(f"{src} ยังไม่มีผล")
+                continue
+            show = t.assign(สถานะ=t.apply(
+                lambda r: "A/B มีผลแล้ว (ไม่ทับ)" if r.dst_has else
+                ("ข้อความเปลี่ยนหลังทำ test" if r.text_changed else "พร้อมนำเข้า"), axis=1))
+            c2.dataframe(show[["vid", "label", "สถานะ"]], hide_index=True, height=220)
+            can = t[~t.dst_has].vid.tolist()
+            default = t[~t.dst_has & ~t.text_changed & t.active].vid.tolist()
+            pick = c2.multiselect(f"เรื่องที่จะนำเข้าเป็นผลของ Rater {dst}", can, default=default,
+                                  key=f"carry_pick_{dst}")
+            if c2.button(f"นำผล {src} เข้าเป็นผล Rater {dst} ({len(pick)} เรื่อง)",
+                         disabled=not pick, key=f"carry_btn_{dst}"):
+                try:
+                    res = db.copy_test_ratings(eng, src, dst, pick, user["username"])
+                except PermissionError as e:
+                    c2.error(str(e))
+                else:
+                    c2.success(f"นำเข้า {len(res['copied'])} เรื่อง"
+                               + (f" · ข้าม {len(res['skipped'])} เรื่อง (มีผลอยู่แล้ว)"
+                                  if res["skipped"] else ""))
+                    st.rerun()
 
 
 def _test_sets_editor(eng, user, m, sets):

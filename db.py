@@ -233,11 +233,15 @@ def save_consensus(eng, vid: str, user: str, **fields):
         s.commit()
 
 
-def reset_ratings(eng, vids: list[str], user: str, reason: str = ""):
-    """Delete ratings for given vignettes (both raters) so they are re-rated.
-    Old values are preserved in the audit log."""
+def reset_ratings(eng, vids: list[str], user: str, reason: str = "",
+                  raters: list[str] | None = None):
+    """Delete ratings for given vignettes (all raters, or only `raters`) so they are
+    re-rated. Old values are preserved in the audit log."""
     with Session(eng) as s:
-        objs = s.scalars(select(Rating).where(Rating.vid.in_(vids))).all()
+        q = select(Rating).where(Rating.vid.in_(vids))
+        if raters is not None:
+            q = q.where(Rating.rater.in_(raters))
+        objs = s.scalars(q).all()
         old = [{c.name: getattr(o, c.name) for c in Rating.__table__.columns} for o in objs]
         for o in objs:
             s.delete(o)
@@ -260,6 +264,57 @@ def clear_ratings_of(eng, raters: list[str], user: str):
         log(s, user, "clear_test_data", {"raters": raters, "old": old})
         s.commit()
     return len(old)
+
+
+def carry_over_status(eng, src: str, dst: str) -> "pd.DataFrame":
+    """One row per vignette rated by test account `src`: can it be copied to real rater `dst`?
+
+    text_changed = vignette text was updated after src's last save (a later import changed it),
+    so the test rating may not hold for the current text.
+    """
+    with Session(eng) as s:
+        srcs = s.scalars(select(Rating).where(Rating.rater == src)).all()
+        dst_v = set(s.scalars(select(Rating.vid).where(Rating.rater == dst)).all())
+        rows = []
+        for r in srcs:
+            v = s.get(Vignette, r.vid)
+            if v is None:
+                continue
+            vu, ru = v.updated_at, r.updated_at
+            if vu is not None and ru is not None:
+                vu, ru = vu.replace(tzinfo=None), ru.replace(tzinfo=None)
+            rows.append({"vid": r.vid, "label": r.label, "active": bool(v.active),
+                         "text_changed": bool(vu and ru and vu > ru),
+                         "dst_has": r.vid in dst_v})
+    return pd.DataFrame(rows, columns=["vid", "label", "active", "text_changed", "dst_has"]) \
+        .sort_values("vid").reset_index(drop=True)
+
+
+def copy_test_ratings(eng, src: str, dst: str, vids: list[str], user: str) -> dict:
+    """Copy test account src's ratings of `vids` into real rater dst (same person).
+
+    Never overwrites a rating dst already has; refuses if dst is locked. The copy keeps the
+    original criteria, label, insight, confidence, comment and timestamps; the test rating
+    stays where it is. Logged in the audit log.
+    """
+    copied, skipped = [], []
+    with Session(eng) as s:
+        st_ = s.get(RaterStatus, dst)
+        if st_ and st_.locked:
+            raise PermissionError(f"Rater {dst} ถูก lock แล้ว ปลด lock ก่อนนำผลเข้า")
+        for vid in vids:
+            r = s.get(Rating, (src, vid))
+            if r is None or s.get(Rating, (dst, vid)) is not None:
+                skipped.append(vid)
+                continue
+            data = {c.name: getattr(r, c.name) for c in Rating.__table__.columns
+                    if c.name not in ("rater", "vid")}
+            s.add(Rating(rater=dst, vid=vid, **data))
+            copied.append(vid)
+        log(s, user, "copy_test_ratings", {"from": src, "to": dst, "copied": copied,
+                                           "skipped_existing_or_missing": skipped})
+        s.commit()
+    return {"copied": copied, "skipped": skipped}
 
 
 def get_assignment(eng, rater: str) -> list[str]:

@@ -118,3 +118,37 @@ def test_on_real_v3_blueprint():
     for r in sets:
         assert len(sets[r]) == TEST_N
     print(sets)
+
+
+def test_copy_test_ratings(tmp_path):
+    eng, pool = _db_with_pool(tmp_path)
+    shared = db.ensure_test_assignment(eng)
+    rate = dict(crit_a=True, crit_b=True, crit_c=True, crit_d=True, label="BDD",
+                insight="poor", confidence=4, note="ความเห็น T1")
+    for vid in shared[:4]:
+        db.save_rating(eng, "T1", vid, rate, "T1")
+    own = dict(rate, label="Non-BDD", insight="", note="ของ A เอง")
+    db.save_rating(eng, "A", shared[0], own, "A")                    # A already rated this one
+    # a later import changes the text of shared[1]
+    df = pool.assign(text="x", set_role="หลัก", stratum_code="")
+    df.loc[df.vid == shared[1], "text"] = "ข้อความใหม่"
+    res = db.upsert_vignettes(eng, df[["vid", "text", "set_role", "cls", "stratum_code", "area"]], "pi")
+    assert res["changed_rated"] == [shared[1]]
+    st = db.carry_over_status(eng, "T1", "A").set_index("vid")
+    assert st.loc[shared[0], "dst_has"] and st.loc[shared[1], "text_changed"]
+    assert not st.loc[shared[2], "text_changed"]
+    res = db.copy_test_ratings(eng, "T1", "A", shared[:4], "pi")
+    assert res["copied"] == shared[1:4] and res["skipped"] == [shared[0]]
+    a = db.get_ratings(eng, "A")
+    assert a[shared[0]].label == "Non-BDD" and a[shared[0]].note == "ของ A เอง"   # not overwritten
+    assert a[shared[2]].label == "BDD" and a[shared[2]].note == "ความเห็น T1"
+    assert len(db.get_ratings(eng, "T1")) == 4                        # test ratings kept
+    # re-importing the same file later does not touch the copied ratings
+    db.upsert_vignettes(eng, df[["vid", "text", "set_role", "cls", "stratum_code", "area"]], "pi")
+    assert len(db.get_ratings(eng, "A")) == 4
+    # selective reset: only the picked vignette, only for A
+    db.reset_ratings(eng, [shared[1]], "pi", "test", raters=["A"])
+    assert shared[1] not in db.get_ratings(eng, "A") and shared[1] in db.get_ratings(eng, "T1")
+    db.set_lock(eng, "B", True, "pi")
+    with pytest.raises(PermissionError):
+        db.copy_test_ratings(eng, "T2", "B", shared[:1], "pi")
