@@ -179,3 +179,26 @@ def test_test5_and_pi_test_agreement(tmp_path):
     at = at.selectbox(key="agr_t2").set_value("T5").run()
     assert not at.exception
     assert any("ยังประเมินไม่ครบ" in w.value for w in at.warning)
+
+
+def test_pi_carry_over_ui(tmp_path):
+    import db
+    import pandas as pd
+    from config import TEST_AREAS
+    areas = [a for v in TEST_AREAS.values() for a in v]
+    rows = [(f"V-{i:03d}", "x", "หลัก", c, "", a) for i, (a, c) in enumerate(
+        ((a, c) for a in areas for c in ("BDD-positive", "BDD-negative") for _ in range(4)), 1)]
+    eng = db.get_engine(f"sqlite:///{tmp_path/'t.db'}")
+    db.upsert_vignettes(eng, pd.DataFrame(rows, columns=["vid", "text", "set_role", "cls",
+                                                         "stratum_code", "area"]), "pi")
+    shared = db.ensure_test_assignment(eng)
+    rate = dict(crit_a=True, crit_b=True, crit_c=True, crit_d=True, label="BDD",
+                insight="poor", confidence=4, note="c")
+    for vid in shared[:3]:
+        db.save_rating(eng, "T1", vid, rate, "T1")
+    users = {"pi": {"name": "PI", "role": "pi", "password_hash": H}}
+    at = _login(_app(tmp_path, users), "pi", "secret1")
+    btn = next(b for b in at.button if b.key == "carry_btn_A")
+    at = btn.click().run()
+    assert not at.exception
+    assert len(db.get_ratings(eng, "A")) == 3
