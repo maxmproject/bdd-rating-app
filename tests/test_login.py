@@ -235,3 +235,21 @@ def test_pi_carry_fixed_8(tmp_path):
     res = db.upsert_vignettes(eng, pd.DataFrame(rows, columns=["vid", "text", "set_role", "cls",
                                                                "stratum_code", "area"]), "pi")
     assert "V-001" in res["changed_rated"] and len(db.get_ratings(eng, "A")) == 8
+
+
+def test_pi_lock_button(tmp_path):
+    import db
+    import pandas as pd
+    rows = [(f"V-{i:03d}", "x", "หลัก", "BDD-positive", "", "จมูก") for i in range(1, 4)]
+    eng = db.get_engine(f"sqlite:///{tmp_path/'t.db'}")
+    db.upsert_vignettes(eng, pd.DataFrame(rows, columns=["vid", "text", "set_role", "cls",
+                                                         "stratum_code", "area"]), "pi")
+    rate = dict(crit_a=True, crit_b=True, crit_c=True, crit_d=True, label="BDD",
+                insight="poor", confidence=4, note="")
+    for v in ("V-001", "V-002", "V-003"):
+        db.save_rating(eng, "A", v, rate, "A")
+    users = {"pi": {"name": "PI", "role": "pi", "password_hash": H}}
+    at = _login(_app(tmp_path, users), "pi", "secret1")
+    assert not any(b.key == "pi_lock_B" for b in at.button)          # B not complete
+    at = next(b for b in at.button if b.key == "pi_lock_A").click().run()
+    assert not at.exception and db.is_locked(eng, "A")

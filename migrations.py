@@ -19,6 +19,8 @@ from config import CARRY_OVER, CARRY_OVER_VIDS
 ROOT = Path(__file__).resolve().parent
 MARK_V11_CARRY8 = "migration:v11_carry8"
 MARK_DROP_EXTRA = "migration:drop_extra_test_copies"
+MARK_PI_LOCK = "migration:pi_lock_ab_20261229"
+PI_LOCK_REASON = "PI (MaxM) ขอให้ lock แทนผู้ประเมิน 2026-12-29 · ผู้ประเมินไม่ได้กดเอง · ผลไม่เปลี่ยน"
 _DONE: set[int] = set()
 
 
@@ -76,6 +78,26 @@ def drop_extra_test_copies(eng) -> dict:
     return res
 
 
+def pi_lock_ab(eng) -> dict:
+    """PI request 2026-12-29: lock Rater A and B on their behalf, only if each has rated
+    every active vignette. Ratings are not touched; the audit log names the PI request."""
+    active = set(db.vignettes_for_rater(eng).vid)
+    res = {}
+    for r in ("A", "B"):
+        done = set(db.get_ratings(eng, r)) & active
+        if db.is_locked(eng, r):
+            res[r] = "already locked"
+        elif active and done == active:
+            db.set_lock(eng, r, True, "system (PI request)", PI_LOCK_REASON)
+            res[r] = f"locked ({len(done)}/{len(active)})"
+        else:
+            res[r] = f"not locked: {len(done)}/{len(active)} rated"
+    with Session(eng) as s:
+        db.log(s, "system", MARK_PI_LOCK, res)
+        s.commit()
+    return res
+
+
 def run(eng):
     """Called on every app start; cheap after the first call per process."""
     if id(eng) in _DONE or os.environ.get("BDD_SKIP_MIGRATIONS"):
@@ -84,5 +106,7 @@ def run(eng):
         v11_carry8(eng)
     if not has_run(eng, MARK_DROP_EXTRA):
         drop_extra_test_copies(eng)
+    if not has_run(eng, MARK_PI_LOCK):
+        pi_lock_ab(eng)
     _DONE.add(id(eng))
     return eng
