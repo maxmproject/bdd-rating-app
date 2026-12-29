@@ -110,6 +110,11 @@ def _progress_tab(eng, user, d, m):
             if c.button(f"ปลด lock Rater {r}", disabled=not reason.strip(), key=f"unlock_{r}"):
                 db.set_lock(eng, r, False, user["username"], reason)
                 st.rerun()
+        elif n == len(m):
+            if c.button(f"lock Rater {r} แทนผู้ประเมิน", key=f"pi_lock_{r}"):
+                db.set_lock(eng, r, True, user["username"],
+                            "PI lock แทนผู้ประเมิน (ประเมินครบแล้ว ผลไม่เปลี่ยน)")
+                st.rerun()
     st.caption("PI เห็นจำนวนได้ แต่ผู้ประเมินแต่ละคนเห็นเฉพาะผลของตนเอง")
 
     # ---- test accounts (kept out of κ / consensus / export) ----

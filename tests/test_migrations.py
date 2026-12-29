@@ -92,3 +92,30 @@ def test_drop_extra_12(tmp_path, monkeypatch):
     migrations.run(eng)
     au = db.table(eng, db.Audit)
     assert (au.action == migrations.MARK_DROP_EXTRA).sum() == 1
+
+
+def test_pi_lock_ab(tmp_path, monkeypatch):
+    monkeypatch.delenv("BDD_SKIP_MIGRATIONS", raising=False)
+    migrations._DONE.clear()
+    eng, _ = _live_like_db(tmp_path / "t.db")
+    with Session(eng) as s:                       # earlier one-time steps already ran
+        db.log(s, "system", migrations.MARK_V11_CARRY8, {})
+        db.log(s, "system", migrations.MARK_DROP_EXTRA, {})
+        s.commit()
+    vids = db.vignettes_for_rater(eng).vid.tolist()
+    for v in vids:
+        db.save_rating(eng, "A", v, RATE, "A")
+    for v in vids[:-1]:
+        db.save_rating(eng, "B", v, RATE, "B")       # B misses one -> stays open
+    before = db.table(eng, db.Rating).drop(columns=[]).sort_values(["rater", "vid"])
+    migrations.run(eng)
+    assert db.is_locked(eng, "A") and not db.is_locked(eng, "B")
+    after = db.table(eng, db.Rating).sort_values(["rater", "vid"])
+    assert before.reset_index(drop=True).equals(after.reset_index(drop=True))   # no rating changed
+    au = db.table(eng, db.Audit)
+    lk = au[au.action == "lock"]
+    assert len(lk) == 1 and lk.iloc[0].user == "system (PI request)"
+    assert "PI (MaxM)" in lk.iloc[0].detail
+    migrations._DONE.clear()
+    migrations.run(eng)
+    assert (db.table(eng, db.Audit).action == migrations.MARK_PI_LOCK).sum() == 1
