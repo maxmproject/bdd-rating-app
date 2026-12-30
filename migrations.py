@@ -38,6 +38,9 @@ CONSENSUS9 = {
     "V-149": ("BDD", "เกณฑ์ A☑ B☑ C☑ D☑ · insight: poor"),
     "V-170": ("BDD", "เกณฑ์ A☑ B☑ C☑ D☑ · insight: poor"),
 }
+MARK_V019_INSIGHT = "migration:v019_insight_20261230"
+V019_NOTE = ("เกณฑ์ A☑ B☑ C☑ D☑ · insight: good/fair (PI แจ้งแก้จาก poor 2026-12-30) · "
+             "เหตุผล: เป็น BDD")
 _DONE: set[int] = set()
 
 
@@ -138,6 +141,24 @@ def consensus9(eng) -> dict:
     return res
 
 
+def v019_insight(eng) -> dict:
+    """PI correction 2026-12-30: V-019 insight is good/fair. Replaces only the note that
+    consensus9 wrote; a note edited since then is kept. Label and tick are not touched."""
+    filled = f"{_SRC} · {CONSENSUS9['V-019'][1]}"
+    with Session(eng) as s:
+        c = s.get(db.Consensus, "V-019")
+        note = c.note if c else None
+    if note == filled:
+        db.save_consensus(eng, "V-019", "system (PI request)", note=f"{_SRC} · {V019_NOTE}")
+        res = {"V-019": "note updated: insight good/fair"}
+    else:
+        res = {"V-019": "skipped: note is not the one filled by consensus9"}
+    with Session(eng) as s:
+        db.log(s, "system", MARK_V019_INSIGHT, res)
+        s.commit()
+    return res
+
+
 def run(eng):
     """Called on every app start; cheap after the first call per process."""
     if id(eng) in _DONE or os.environ.get("BDD_SKIP_MIGRATIONS"):
@@ -150,5 +171,7 @@ def run(eng):
         pi_lock_ab(eng)
     if not has_run(eng, MARK_CONSENSUS9):
         consensus9(eng)
+    if not has_run(eng, MARK_V019_INSIGHT):
+        v019_insight(eng)
     _DONE.add(id(eng))
     return eng

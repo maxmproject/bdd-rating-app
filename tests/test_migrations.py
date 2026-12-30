@@ -143,7 +143,8 @@ def test_consensus9(tmp_path, monkeypatch):
     c = db.table(eng, db.Consensus).set_index("vid")
     assert "V-170" not in c.index
     assert (c.at["V-149", "label"], c.at["V-149", "note"]) == ("Non-BDD", "PI")
-    for v in set(votes) - {"V-149", "V-170"}:
+    assert c.at["V-019", "label"] == "BDD" and "insight: good/fair" in c.at["V-019", "note"]
+    for v in set(votes) - {"V-019", "V-149", "V-170"}:
         assert c.at[v, "label"] == votes[v][0] and c.at[v, "note"].endswith(votes[v][1])
     assert c.include.to_dict() == {v: v == "V-080" for v in c.index}
     import analysis
@@ -154,3 +155,14 @@ def test_consensus9(tmp_path, monkeypatch):
     migrations._DONE.clear()
     migrations.run(eng)
     assert db.table(eng, db.Consensus).set_index("vid").at["V-019", "note"] == "แก้ insight"
+
+
+def test_v019_insight(tmp_path):
+    for i, edited in enumerate([False, True]):
+        eng = db.get_engine(f"sqlite:///{tmp_path/f'{i}.db'}")
+        note = "แก้เอง" if edited else f"{migrations._SRC} · {migrations.CONSENSUS9['V-019'][1]}"
+        db.save_consensus(eng, "V-019", "pi", label="BDD", note=note, include=True)
+        migrations.v019_insight(eng)
+        c = db.table(eng, db.Consensus).set_index("vid").loc["V-019"]
+        assert c.label == "BDD" and c.include
+        assert (c.note == "แก้เอง") if edited else ("insight: good/fair" in c.note)
