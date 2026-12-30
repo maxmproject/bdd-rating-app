@@ -145,7 +145,7 @@ def test_consensus9(tmp_path, monkeypatch):
     assert (c.at["V-149", "label"], c.at["V-149", "note"]) == ("Non-BDD", "PI")
     assert c.at["V-019", "label"] == "BDD" and "insight: good/fair" in c.at["V-019", "note"]
     for v in set(votes) - {"V-019", "V-149", "V-170"}:
-        assert c.at[v, "label"] == votes[v][0] and votes[v][1] in c.at[v, "note"]
+        assert c.at[v, "label"] == votes[v][0] and migrations.REASONS[v] in c.at[v, "note"]
     assert c.include.to_dict() == {v: v == "V-080" for v in c.index}
     import analysis
     fin = analysis.merged(analysis.load_all(eng)).set_index("vid").final_label
@@ -167,10 +167,10 @@ def test_consensus_reasons(tmp_path):
     migrations.consensus_reasons(eng)
     c = db.table(eng, db.Consensus).set_index("vid")
     assert c.label.equals(before.label) and c.include.equals(before.include)
-    for v in ("V-048", "V-057", "V-109"):
-        assert c.at[v, "note"] == before.at[v, "note"]
+    assert c.at["V-109", "note"] == "แก้เอง"
     for v in set(migrations.REASONS) - {"V-109"}:
         assert c.at[v, "note"].endswith(migrations.REASONS[v])
-        assert c.at[v, "note"].count("เหตุผล:") == 1 and "A☑ B☑ C☑ D☑" in c.at[v, "note"]
+        assert c.at[v, "note"].count("เหตุผล:") == 1
+    assert "A☑ B☑ C☑ D☐" in c.at["V-048", "note"] and "A☐ B☐ C☐ D☐" in c.at["V-057", "note"]
     assert "insight: good/fair" in c.at["V-019", "note"] and "รอยืนยัน" not in c.at["V-019", "note"]
     assert "insight: absent/delusional" in c.at["V-080", "note"]

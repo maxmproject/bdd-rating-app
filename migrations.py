@@ -39,11 +39,15 @@ CONSENSUS9 = {
     "V-170": ("BDD", "เกณฑ์ A☑ B☑ C☑ D☑ · insight: poor"),
 }
 MARK_REASONS = "migration:consensus_reasons_20261230"
-# Reasons copied verbatim from the psychiatrists' sheet uploaded on 2026-12-30.
+# Reasons copied verbatim from the sheet the PI marked final (BDD_consensus_meeting_20261230_V5_final.docx).
+_SRC_FINAL = "มติประชุมจิตแพทย์ (ใบประชุมฉบับ final)"
 REASONS = {
     "V-019": (
-        "เป็น BDD ที่ตอนแรก Rater A ไม่ได้ให้เป็น BDD เพราะสมรรถนะแพทย์ rater A"
-        " เบลอ แต่เมื่ออ่านอีกครั้งพบว่าเข้าเกณฑ์ทุกข้อค่ะ"),
+        "เป็น BDD"),
+    "V-048": (
+        "anorexia nervosa"),
+    "V-057": (
+        "NORMAL CONCERN · ทบทวนแล้ว ความเห็น B สามารถเป็น normal concern ได้"),
     "V-080": (
         "Rater A จากเดิมที่ให้ความเห็นว่าความบกพร่องในหน้าที่อ่อนไป เพราะโจทย์ร"
         "ะบุเพียงไม่ไปว่ายน้ำกับลูกตามสัญญา แต่ยังทำงานได้กินอาหารได้ และไม่ได้"
@@ -55,11 +59,9 @@ REASONS = {
         "BDD"),
     "V-092": (
         "เป็น BDD เพราะ delusion ที่เกิดขึ้นนั้นเป็นเฉพาะกับรูปลักษณ์ จึงไม่ใช่"
-        " delusional disorder ที่ตอนแรก Rater A ไม่ได้ให้เป็น BDD เพราะสมรรถนะแ"
-        "พทย์ rater A เบลอ แต่เมื่ออ่านอีกครั้งพบว่าเข้าเกณฑ์ทุกข้อค่ะ"),
+        " delusional disorder"),
     "V-109": (
-        "เป็น BDD ที่ตอนแรก Rater A ไม่ได้ให้เป็น BDD เพราะสมรรถนะแพทย์ rater A"
-        " เบลอ แต่เมื่ออ่านอีกครั้งพบว่าเข้าเกณฑ์ทุกข้อค่ะ"),
+        "เป็น BDD"),
     "V-148": (
         "Rater B มั่นใจ 1/5 มองว่าการซับมันวันละ 10-15 ครั้งไม่น่าผิดปกติ แต่เม"
         "ื่อ discuss กันแล้ว ว่าผิดปกติเกิน norm ของช่างซ่อมเครื่องปรับอากาศ จึ"
@@ -70,9 +72,8 @@ REASONS = {
         "ิกไปงานต่างๆ ที่เคยทำได้ แต่หากลดความ rigid เรื่องเวลาย้ำคิดย้ำทำลง ก็"
         "สามารถวินิจฉัย BDD ได้ โดยให้ poor เพราะคนไข้มีความเชื่อแบบนั้นจริงๆ"),
     "V-170": (
-        "เป็น BDD ที่ตอนแรก Rater A ไม่ได้ให้เป็น BDD เพราะสมรรถนะแพทย์ rater A"
-        " เบลอ อ่านแล้วเข้าใจว่านักแสดงวิตกกังวลอยู่ในระดับปกติ แต่เมื่ออ่านอีก"
-        "ครั้งพบว่าเข้าเกณฑ์ทุกข้อค่ะ"),
+        "เป็น BDD ที่ตอนแรก Rater A ไม่ได้ให้เป็น BDD แต่เมื่ออ่านอีกครั้งพบว่า"
+        "เข้าเกณฑ์ทุกข้อค่ะ"),
 }
 V019_INSIGHT = "insight: good/fair (PI แจ้งแก้จาก poor 2026-12-30)"
 _DONE: set[int] = set()
@@ -179,11 +180,11 @@ def _note_with_reason(vid: str) -> str:
     base = CONSENSUS9[vid][1].split(" · เหตุผล:")[0]
     if vid == "V-019":
         base = f"{base.split(' · insight:')[0]} · {V019_INSIGHT}"
-    return f"{_SRC} · {base} · เหตุผล: {REASONS[vid]}"
+    return f"{_SRC_FINAL} · {base} · เหตุผล: {REASONS[vid]}"
 
 
 def consensus_reasons(eng) -> dict:
-    """PI request 2026-12-30: add the written reasons to 7 consensus notes and set the V-019
+    """PI request 2026-12-30: put the final sheet's reasons in the 9 consensus notes and set the V-019
     insight to good/fair. Replaces only a note that consensus9 wrote; a note edited since
     then is kept. Labels and the 'in set 150' tick are not touched."""
     cons = {r.vid: r.note for r in db.table(eng, db.Consensus).itertuples()}
