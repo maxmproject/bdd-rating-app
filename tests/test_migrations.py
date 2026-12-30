@@ -174,3 +174,41 @@ def test_consensus_reasons(tmp_path):
     assert "A☑ B☑ C☑ D☐" in c.at["V-048", "note"] and "A☐ B☐ C☐ D☐" in c.at["V-057", "note"]
     assert "insight: good/fair" in c.at["V-019", "note"] and "รอยืนยัน" not in c.at["V-019", "note"]
     assert "insight: absent/delusional" in c.at["V-080", "note"]
+
+
+def _live_after_consensus(path):
+    """All 170 rated and agreeing with the blueprint, except the 9 settled by consensus."""
+    eng = db.get_engine(f"sqlite:///{path}")
+    rows = json.loads((ROOT / "data/vignettes_V11.json").read_text(encoding="utf-8"))["rows"]
+    db.upsert_vignettes(eng, pd.DataFrame(rows), "pi")
+    with Session(eng) as s:
+        for r in rows:
+            lab = "BDD" if r["cls"] == "BDD-positive" else "Non-BDD"
+            split = r["vid"] in migrations.CONSENSUS9
+            for who in ("A", "B"):
+                x = "ข้อมูลไม่พอ" if split and who == "A" else lab
+                s.add(db.Rating(rater=who, vid=r["vid"], **dict(RATE, label=x)))
+        s.commit()
+    migrations.consensus9(eng)
+    return eng
+
+
+def test_select_150(tmp_path):
+    import analysis
+    eng = _live_after_consensus(tmp_path / "a.db")
+    before = db.table(eng, db.Consensus).set_index("vid")
+    assert migrations.select_150(eng)["result"] == "ticked 150"
+    m = analysis.merged(analysis.load_all(eng)).set_index("vid")
+    inc = m[m.include]
+    assert inc.final_label.value_counts().to_dict() == {"BDD": 75, "Non-BDD": 75}
+    assert m.at["V-046", "include"] and not m.at["V-057", "include"]
+    assert m.at["V-046", "stratum_code"] == m.at["V-057", "stratum_code"]
+    assert (inc.set_role != "หลัก").sum() == 1
+    after = db.table(eng, db.Consensus).set_index("vid").loc[before.index]
+    assert after.label.equals(before.label) and after.note.equals(before.note)
+    assert "skipped" in migrations.select_150(eng)["result"]              # existing ticks are kept
+
+    eng = _live_after_consensus(tmp_path / "b.db")
+    db.save_consensus(eng, "V-019", "pi", label="")                       # still unsettled -> skip
+    assert "not 75:75" in migrations.select_150(eng)["result"]
+    assert not db.table(eng, db.Consensus).include.any()

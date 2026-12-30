@@ -19,8 +19,8 @@ import streamlit as st
 # keeps its reference to the OLD version of a changed one (e.g. db), so new code is
 # silently not used. When any local file changes we reload all of them in dependency order.
 _HERE = Path(__file__).resolve().parent
-_LOCAL = ["config", "auth", "stats_kappa", "db", "migrations", "assist_config", "assist_db",
-          "assist_stats", "test_sets", "analysis", "assist_analysis",
+_LOCAL = ["config", "auth", "stats_kappa", "db", "assist_config", "assist_db",
+          "assist_stats", "test_sets", "analysis", "migrations", "assist_analysis",
           "rater_view", "pi_view", "assist_rater_view", "assist_pi_view"]
 
 
