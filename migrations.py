@@ -21,6 +21,23 @@ MARK_V11_CARRY8 = "migration:v11_carry8"
 MARK_DROP_EXTRA = "migration:drop_extra_test_copies"
 MARK_PI_LOCK = "migration:pi_lock_ab_20261229"
 PI_LOCK_REASON = "PI (MaxM) ขอให้ lock แทนผู้ประเมิน 2026-12-29 · ผู้ประเมินไม่ได้กดเอง · ผลไม่เปลี่ยน"
+MARK_CONSENSUS9 = "migration:consensus9_20261230"
+_SRC = "มติประชุมจิตแพทย์ (ใบประชุม 2026-12-30)"
+# Transcribed from the filled meeting sheet BDD_consensus_meeting_20261230_V2_filled.docx.
+# The consensus table has only label + note, so criteria / insight / reason go in the note.
+CONSENSUS9 = {
+    "V-019": ("BDD", "เกณฑ์ A☑ B☑ C☑ D☑ · insight: รอยืนยัน (ใบประชุมติ๊กทั้ง poor และ "
+                     "absent/delusional) · เหตุผล: เป็น BDD, POOR"),
+    "V-048": ("Non-BDD", "เกณฑ์ A☑ B☑ C☑ D☐ · เหตุผล: anorexia nervosa"),
+    "V-057": ("Non-BDD", "เกณฑ์ A☐ B☐ C☐ D☐ · เหตุผล: NORMAL CONCERN · "
+                         "ทบทวนแล้ว ความเห็น B สามารถเป็น normal concern ได้"),
+    "V-080": ("BDD", "เกณฑ์ A☑ B☑ C☑ D☑ · insight: absent/delusional"),
+    "V-092": ("BDD", "เกณฑ์ A☑ B☑ C☑ D☑ · insight: absent/delusional"),
+    "V-109": ("BDD", "เกณฑ์ A☑ B☑ C☑ D☑ · insight: poor"),
+    "V-148": ("BDD", "เกณฑ์ A☑ B☑ C☑ D☑ · insight: poor"),
+    "V-149": ("BDD", "เกณฑ์ A☑ B☑ C☑ D☑ · insight: poor"),
+    "V-170": ("BDD", "เกณฑ์ A☑ B☑ C☑ D☑ · insight: poor"),
+}
 _DONE: set[int] = set()
 
 
@@ -98,6 +115,29 @@ def pi_lock_ab(eng) -> dict:
     return res
 
 
+def consensus9(eng) -> dict:
+    """PI request 2026-12-30: enter the psychiatrists' 9 consensus votes.
+
+    Skips an item that already has a consensus label or note, or where A and B do not
+    currently disagree. Ratings and the 'in set 150' tick are not touched."""
+    a, b = db.get_ratings(eng, "A"), db.get_ratings(eng, "B")
+    cons = {r.vid: r for r in db.table(eng, db.Consensus).itertuples()}
+    res = {}
+    for vid, (label, note) in CONSENSUS9.items():
+        if vid not in a or vid not in b or a[vid].label == b[vid].label:
+            res[vid] = "skipped: A and B do not disagree"
+        elif vid in cons and (cons[vid].label or cons[vid].note):
+            res[vid] = f"skipped: already entered ({cons[vid].label or 'note only'})"
+        else:
+            db.save_consensus(eng, vid, "system (PI request)", label=label,
+                              note=f"{_SRC} · {note}")
+            res[vid] = label
+    with Session(eng) as s:
+        db.log(s, "system", MARK_CONSENSUS9, res)
+        s.commit()
+    return res
+
+
 def run(eng):
     """Called on every app start; cheap after the first call per process."""
     if id(eng) in _DONE or os.environ.get("BDD_SKIP_MIGRATIONS"):
@@ -108,5 +148,7 @@ def run(eng):
         drop_extra_test_copies(eng)
     if not has_run(eng, MARK_PI_LOCK):
         pi_lock_ab(eng)
+    if not has_run(eng, MARK_CONSENSUS9):
+        consensus9(eng)
     _DONE.add(id(eng))
     return eng

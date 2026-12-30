@@ -119,3 +119,38 @@ def test_pi_lock_ab(tmp_path, monkeypatch):
     migrations._DONE.clear()
     migrations.run(eng)
     assert (db.table(eng, db.Audit).action == migrations.MARK_PI_LOCK).sum() == 1
+
+
+def test_consensus9(tmp_path, monkeypatch):
+    monkeypatch.delenv("BDD_SKIP_MIGRATIONS", raising=False)
+    migrations._DONE.clear()
+    eng = db.get_engine(f"sqlite:///{tmp_path/'t.db'}")
+    rows = json.loads((ROOT / "data/vignettes_V11.json").read_text(encoding="utf-8"))["rows"]
+    db.upsert_vignettes(eng, pd.DataFrame(rows), "pi")
+    with Session(eng) as s:                       # earlier one-time steps already ran
+        for mark in (migrations.MARK_V11_CARRY8, migrations.MARK_DROP_EXTRA,
+                     migrations.MARK_PI_LOCK):
+            db.log(s, "system", mark, {})
+        s.commit()
+    votes = migrations.CONSENSUS9
+    for v in votes:
+        db.save_rating(eng, "A", v, dict(RATE, label="Non-BDD"), "A")
+        db.save_rating(eng, "B", v, RATE, "B")
+    db.save_rating(eng, "A", "V-170", RATE, "A")                      # now agree -> skip
+    db.save_consensus(eng, "V-149", "pi", label="Non-BDD", note="PI")  # own entry -> keep
+    db.save_consensus(eng, "V-080", "pi", include=True)               # tick only -> fill, keep tick
+    migrations.run(eng)
+    c = db.table(eng, db.Consensus).set_index("vid")
+    assert "V-170" not in c.index
+    assert (c.at["V-149", "label"], c.at["V-149", "note"]) == ("Non-BDD", "PI")
+    for v in set(votes) - {"V-149", "V-170"}:
+        assert c.at[v, "label"] == votes[v][0] and c.at[v, "note"].endswith(votes[v][1])
+    assert c.include.to_dict() == {v: v == "V-080" for v in c.index}
+    import analysis
+    fin = analysis.merged(analysis.load_all(eng)).set_index("vid").final_label
+    assert fin["V-048"] == "Non-BDD" and fin["V-019"] == "BDD"
+    # runs once: a later PI edit is not overwritten
+    db.save_consensus(eng, "V-019", "pi", label="BDD", note="แก้ insight")
+    migrations._DONE.clear()
+    migrations.run(eng)
+    assert db.table(eng, db.Consensus).set_index("vid").at["V-019", "note"] == "แก้ insight"
