@@ -13,8 +13,9 @@ import pandas as pd
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+import analysis
 import db
-from config import CARRY_OVER, CARRY_OVER_VIDS
+from config import CARRY_OVER, CARRY_OVER_VIDS, TARGET_PER_CLASS
 
 ROOT = Path(__file__).resolve().parent
 MARK_V11_CARRY8 = "migration:v11_carry8"
@@ -76,6 +77,10 @@ REASONS = {
         "เข้าเกณฑ์ทุกข้อค่ะ"),
 }
 V019_INSIGHT = "insight: good/fair (PI แจ้งแก้จาก poor 2026-12-30)"
+MARK_SET150 = "migration:select_150_20261230"
+# Test set of 150 = the blueprint's 150 main items, with V-057 (consensus Non-BDD) replaced by
+# the spare V-046 of the same stratum (POS-GF) -> 75 BDD : 75 Non-BDD.
+SET150_OUT, SET150_IN = "V-057", "V-046"
 _DONE: set[int] = set()
 
 
@@ -201,6 +206,35 @@ def consensus_reasons(eng) -> dict:
     return res
 
 
+def select_150(eng) -> dict:
+    """PI request 2026-12-30: tick the 150 test-set items. Does nothing if any item is already
+    ticked, or if the final labels of the selection are not exactly 75:75. Labels, notes and
+    ratings are not touched."""
+    m = analysis.merged(analysis.load_all(eng))
+    main = set(m[m.set_role == "หลัก"].vid) if len(m) else set()
+    pick = (main - {SET150_OUT}) | {SET150_IN}
+    lab = m[m.vid.isin(pick)].final_label.value_counts().to_dict() if len(m) else {}
+    if len(m) and m.include.any():
+        res = {"result": f"skipped: {int(m.include.sum())} items already ticked"}
+    elif lab != {"BDD": TARGET_PER_CLASS, "Non-BDD": TARGET_PER_CLASS}:
+        res = {"result": "skipped: selection is not 75:75", "labels": lab}
+    else:
+        res = {"result": "ticked 150", "out": SET150_OUT, "in": SET150_IN, "labels": lab,
+               "vids": sorted(pick)}
+    with Session(eng) as s:
+        if res["result"] == "ticked 150":
+            for vid in sorted(pick):
+                c = s.get(db.Consensus, vid)
+                if c is None:
+                    c = db.Consensus(vid=vid, label="", note="")
+                    s.add(c)
+                c.include = True
+                c.updated_at = db.now()
+        db.log(s, "system (PI request)", MARK_SET150, res)
+        s.commit()
+    return res
+
+
 def run(eng):
     """Called on every app start; cheap after the first call per process."""
     if id(eng) in _DONE or os.environ.get("BDD_SKIP_MIGRATIONS"):
@@ -215,5 +249,7 @@ def run(eng):
         consensus9(eng)
     if not has_run(eng, MARK_REASONS):
         consensus_reasons(eng)
+    if not has_run(eng, MARK_SET150):
+        select_150(eng)
     _DONE.add(id(eng))
     return eng
