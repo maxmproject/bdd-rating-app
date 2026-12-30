@@ -38,9 +38,43 @@ CONSENSUS9 = {
     "V-149": ("BDD", "เกณฑ์ A☑ B☑ C☑ D☑ · insight: poor"),
     "V-170": ("BDD", "เกณฑ์ A☑ B☑ C☑ D☑ · insight: poor"),
 }
-MARK_V019_INSIGHT = "migration:v019_insight_20261230"
-V019_NOTE = ("เกณฑ์ A☑ B☑ C☑ D☑ · insight: good/fair (PI แจ้งแก้จาก poor 2026-12-30) · "
-             "เหตุผล: เป็น BDD")
+MARK_REASONS = "migration:consensus_reasons_20261230"
+# Reasons copied verbatim from the psychiatrists' sheet uploaded on 2026-12-30.
+REASONS = {
+    "V-019": (
+        "เป็น BDD ที่ตอนแรก Rater A ไม่ได้ให้เป็น BDD เพราะสมรรถนะแพทย์ rater A"
+        " เบลอ แต่เมื่ออ่านอีกครั้งพบว่าเข้าเกณฑ์ทุกข้อค่ะ"),
+    "V-080": (
+        "Rater A จากเดิมที่ให้ความเห็นว่าความบกพร่องในหน้าที่อ่อนไป เพราะโจทย์ร"
+        "ะบุเพียงไม่ไปว่ายน้ำกับลูกตามสัญญา แต่ยังทำงานได้กินอาหารได้ และไม่ได้"
+        "มีระบุว่าคนไข้เสียเวลาในการย้ำคิดย้ำทำนานเท่าไรจึงยังไม่ชัดเจนว่าเป็น "
+        "BDD หรือยัง แม้ว่า criteria ข้ออื่นเข้าได้ ดังนั้นข้อนี้จึงระบุในตอนแร"
+        "กว่า ข้อมูลไม่เพียงพอ แต่ก็มั่นใจแค่ 3/5 เมื่อ consensus แล้วก็ลดความ "
+        "rigid เรื่องเกณฑ์วินิจฉัยข้อ 3 ลง โดยคาดว่าน่าจะเสีย function เพราะวิธ"
+        "ีคิดค่อนข้างเชื่อมั่นว่าตนเองผิดปกติ (absent/delusion) จึงสรุปให้เป็น "
+        "BDD"),
+    "V-092": (
+        "เป็น BDD เพราะ delusion ที่เกิดขึ้นนั้นเป็นเฉพาะกับรูปลักษณ์ จึงไม่ใช่"
+        " delusional disorder ที่ตอนแรก Rater A ไม่ได้ให้เป็น BDD เพราะสมรรถนะแ"
+        "พทย์ rater A เบลอ แต่เมื่ออ่านอีกครั้งพบว่าเข้าเกณฑ์ทุกข้อค่ะ"),
+    "V-109": (
+        "เป็น BDD ที่ตอนแรก Rater A ไม่ได้ให้เป็น BDD เพราะสมรรถนะแพทย์ rater A"
+        " เบลอ แต่เมื่ออ่านอีกครั้งพบว่าเข้าเกณฑ์ทุกข้อค่ะ"),
+    "V-148": (
+        "Rater B มั่นใจ 1/5 มองว่าการซับมันวันละ 10-15 ครั้งไม่น่าผิดปกติ แต่เม"
+        "ื่อ discuss กันแล้ว ว่าผิดปกติเกิน norm ของช่างซ่อมเครื่องปรับอากาศ จึ"
+        "งให้เป็น BDD +"),
+    "V-149": (
+        "ข้อนี้จริงๆ ต้องบอกว่าอาการย้ำคิดย้ำทำมากน้อยเพียงใด หากไม่ถึงเกณฑ์วิน"
+        "ิจฉัยถือว่าเป็น normal reaction ของผู้สูงอายุได้ ที่บ่อยครั้งจะพบว่าเล"
+        "ิกไปงานต่างๆ ที่เคยทำได้ แต่หากลดความ rigid เรื่องเวลาย้ำคิดย้ำทำลง ก็"
+        "สามารถวินิจฉัย BDD ได้ โดยให้ poor เพราะคนไข้มีความเชื่อแบบนั้นจริงๆ"),
+    "V-170": (
+        "เป็น BDD ที่ตอนแรก Rater A ไม่ได้ให้เป็น BDD เพราะสมรรถนะแพทย์ rater A"
+        " เบลอ อ่านแล้วเข้าใจว่านักแสดงวิตกกังวลอยู่ในระดับปกติ แต่เมื่ออ่านอีก"
+        "ครั้งพบว่าเข้าเกณฑ์ทุกข้อค่ะ"),
+}
+V019_INSIGHT = "insight: good/fair (PI แจ้งแก้จาก poor 2026-12-30)"
 _DONE: set[int] = set()
 
 
@@ -141,20 +175,27 @@ def consensus9(eng) -> dict:
     return res
 
 
-def v019_insight(eng) -> dict:
-    """PI correction 2026-12-30: V-019 insight is good/fair. Replaces only the note that
-    consensus9 wrote; a note edited since then is kept. Label and tick are not touched."""
-    filled = f"{_SRC} · {CONSENSUS9['V-019'][1]}"
+def _note_with_reason(vid: str) -> str:
+    base = CONSENSUS9[vid][1].split(" · เหตุผล:")[0]
+    if vid == "V-019":
+        base = f"{base.split(' · insight:')[0]} · {V019_INSIGHT}"
+    return f"{_SRC} · {base} · เหตุผล: {REASONS[vid]}"
+
+
+def consensus_reasons(eng) -> dict:
+    """PI request 2026-12-30: add the written reasons to 7 consensus notes and set the V-019
+    insight to good/fair. Replaces only a note that consensus9 wrote; a note edited since
+    then is kept. Labels and the 'in set 150' tick are not touched."""
+    cons = {r.vid: r.note for r in db.table(eng, db.Consensus).itertuples()}
+    res = {}
+    for vid in REASONS:
+        if cons.get(vid) == f"{_SRC} · {CONSENSUS9[vid][1]}":
+            db.save_consensus(eng, vid, "system (PI request)", note=_note_with_reason(vid))
+            res[vid] = "note updated"
+        else:
+            res[vid] = "skipped: note is not the one filled by consensus9"
     with Session(eng) as s:
-        c = s.get(db.Consensus, "V-019")
-        note = c.note if c else None
-    if note == filled:
-        db.save_consensus(eng, "V-019", "system (PI request)", note=f"{_SRC} · {V019_NOTE}")
-        res = {"V-019": "note updated: insight good/fair"}
-    else:
-        res = {"V-019": "skipped: note is not the one filled by consensus9"}
-    with Session(eng) as s:
-        db.log(s, "system", MARK_V019_INSIGHT, res)
+        db.log(s, "system", MARK_REASONS, res)
         s.commit()
     return res
 
@@ -171,7 +212,7 @@ def run(eng):
         pi_lock_ab(eng)
     if not has_run(eng, MARK_CONSENSUS9):
         consensus9(eng)
-    if not has_run(eng, MARK_V019_INSIGHT):
-        v019_insight(eng)
+    if not has_run(eng, MARK_REASONS):
+        consensus_reasons(eng)
     _DONE.add(id(eng))
     return eng

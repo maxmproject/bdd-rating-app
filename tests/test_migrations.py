@@ -145,7 +145,7 @@ def test_consensus9(tmp_path, monkeypatch):
     assert (c.at["V-149", "label"], c.at["V-149", "note"]) == ("Non-BDD", "PI")
     assert c.at["V-019", "label"] == "BDD" and "insight: good/fair" in c.at["V-019", "note"]
     for v in set(votes) - {"V-019", "V-149", "V-170"}:
-        assert c.at[v, "label"] == votes[v][0] and c.at[v, "note"].endswith(votes[v][1])
+        assert c.at[v, "label"] == votes[v][0] and votes[v][1] in c.at[v, "note"]
     assert c.include.to_dict() == {v: v == "V-080" for v in c.index}
     import analysis
     fin = analysis.merged(analysis.load_all(eng)).set_index("vid").final_label
@@ -157,12 +157,20 @@ def test_consensus9(tmp_path, monkeypatch):
     assert db.table(eng, db.Consensus).set_index("vid").at["V-019", "note"] == "แก้ insight"
 
 
-def test_v019_insight(tmp_path):
-    for i, edited in enumerate([False, True]):
-        eng = db.get_engine(f"sqlite:///{tmp_path/f'{i}.db'}")
-        note = "แก้เอง" if edited else f"{migrations._SRC} · {migrations.CONSENSUS9['V-019'][1]}"
-        db.save_consensus(eng, "V-019", "pi", label="BDD", note=note, include=True)
-        migrations.v019_insight(eng)
-        c = db.table(eng, db.Consensus).set_index("vid").loc["V-019"]
-        assert c.label == "BDD" and c.include
-        assert (c.note == "แก้เอง") if edited else ("insight: good/fair" in c.note)
+def test_consensus_reasons(tmp_path):
+    eng = db.get_engine(f"sqlite:///{tmp_path/'t.db'}")
+    for v, (label, note) in migrations.CONSENSUS9.items():
+        db.save_consensus(eng, v, "pi", label=label, note=f"{migrations._SRC} · {note}",
+                          include=v == "V-080")
+    db.save_consensus(eng, "V-109", "pi", note="แก้เอง")               # edited by hand -> keep
+    before = db.table(eng, db.Consensus).set_index("vid")
+    migrations.consensus_reasons(eng)
+    c = db.table(eng, db.Consensus).set_index("vid")
+    assert c.label.equals(before.label) and c.include.equals(before.include)
+    for v in ("V-048", "V-057", "V-109"):
+        assert c.at[v, "note"] == before.at[v, "note"]
+    for v in set(migrations.REASONS) - {"V-109"}:
+        assert c.at[v, "note"].endswith(migrations.REASONS[v])
+        assert c.at[v, "note"].count("เหตุผล:") == 1 and "A☑ B☑ C☑ D☑" in c.at[v, "note"]
+    assert "insight: good/fair" in c.at["V-019", "note"] and "รอยืนยัน" not in c.at["V-019", "note"]
+    assert "insight: absent/delusional" in c.at["V-080", "note"]
